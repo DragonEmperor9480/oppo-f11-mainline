@@ -276,11 +276,11 @@ chmod 700 "$R/usr/local/libexec/f11-fp-enroll-auth"
 echo f11 > "$R/etc/hostname"
 
 # systemd-repart would try to grow "the root disk" by rewriting the
-# eMMC's GPT; never let it. No audit or zram in this kernel.
+# eMMC's GPT; never let it. No audit in this kernel. zram is built in
+# since v56, so keep Fedora's default zram-generator setup.
 for u in systemd-repart.service auditd.service audit-rules.service; do
 	ln -sf /dev/null "$R/etc/systemd/system/$u"
 done
-: > "$R/etc/systemd/zram-generator.conf"
 
 # The first-boot wizards need a touchscreen, which does not work yet:
 # create the user here and mask them.
