@@ -14,10 +14,48 @@ sed -i -E '/^[^#].*[[:space:]]\/boot(\/efi)?[[:space:]]/s/^/#f11# /' "$R/etc/fst
 # Login on the USB serial gadget (PC: /dev/ttyACM0). Fedora's first boot
 # runs "preset all", which drops links no preset asks for: add a preset.
 mkdir -p "$R/etc/systemd/system-preset"
-echo 'enable serial-getty@.service ttyGS0' > "$R/etc/systemd/system-preset/00-f11.preset"
-mkdir -p "$R/etc/systemd/system/getty.target.wants"
+cat <<'EOF' > "$R/etc/systemd/system-preset/00-f11.preset"
+enable serial-getty@.service ttyGS0
+enable sshd.service
+enable f11-consys.service
+enable mtk-ccci-fsd.service
+EOF
+mkdir -p "$R/etc/systemd/system/getty.target.wants" "$R/etc/systemd/system/multi-user.target.wants"
 ln -sf /usr/lib/systemd/system/serial-getty@.service \
 	"$R/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service"
+ln -sf /usr/lib/systemd/system/sshd.service \
+	"$R/etc/systemd/system/multi-user.target.wants/sshd.service"
+
+# Fedora's 85-nm-unmanaged.rules marks DEVTYPE=gadget interfaces unmanaged.
+# Force usb0 managed and configure static 172.16.42.1/24 for USB SSH.
+mkdir -p "$R/etc/udev/rules.d" "$R/etc/NetworkManager/conf.d" "$R/etc/NetworkManager/system-connections"
+echo 'SUBSYSTEM=="net", KERNEL=="usb0", ENV{NM_UNMANAGED}="0"' \
+	> "$R/etc/udev/rules.d/86-f11-usb-managed.rules"
+printf '[device-f11-usb]\nmatch-device=interface-name:usb0\nmanaged=1\n' \
+	> "$R/etc/NetworkManager/conf.d/10-f11-usb-managed.conf"
+cat <<'EOF' > "$R/etc/NetworkManager/system-connections/f11-usb.nmconnection"
+[connection]
+id=f11-usb
+uuid=9f5d7a10-2e3b-4c5d-8e6f-112233445566
+type=ethernet
+interface-name=usb0
+autoconnect=true
+
+[ethernet]
+
+[ipv4]
+address1=172.16.42.1/24
+method=manual
+
+[ipv6]
+method=link-local
+EOF
+chmod 600 "$R/etc/NetworkManager/system-connections/f11-usb.nmconnection"
+
+# ALSA truncates CardDriver in /proc/asound/cards to 15 chars ("mt6771_mt6358_t"),
+# so ucm.conf looks under conf.d/mt6771_mt6358_t/ instead of mt6771_mt6358_tfa9890/.
+mkdir -p "$R/usr/share/alsa/ucm2/conf.d"
+ln -sfn mt6771_mt6358_tfa9890 "$R/usr/share/alsa/ucm2/conf.d/mt6771_mt6358_t"
 
 echo f11 > "$R/etc/hostname"
 
