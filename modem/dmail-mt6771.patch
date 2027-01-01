@@ -1,0 +1,343 @@
+diff --git a/services/modem/dmail/src/at_daemon.rs b/services/modem/dmail/src/at_daemon.rs
+index bdc7c98..27f8ce5 100644
+--- a/services/modem/dmail/src/at_daemon.rs
++++ b/services/modem/dmail/src/at_daemon.rs
+@@ -165,7 +165,7 @@ impl AtClient {
+             .await
+             .map_err(|_| "AT reader stopped".to_string())?;
+ 
+-        let wire = format!("AT+CMGS={tpdu_len}\r");
++        let wire = format!("AT+CMGS={tpdu_len}\r\n");
+         self.write_all(wire.as_bytes())
+             .await
+             .map_err(|e| format!("write CMGS: {e}"))?;
+@@ -880,6 +880,26 @@ pub async fn run(mut d: Daemon<'_>) -> Result<(), String> {
+     }
+ }
+ 
++async fn set_radio_power(at: &AtClient, on: bool) -> Result<(), String> {
++    if on {
++        match at.cmd_timeout("AT+EFUN=1", Duration::from_secs(10)).await {
++            Ok(_) => Ok(()),
++            Err(_) => at
++                .cmd_timeout("AT+CFUN=1", Duration::from_secs(10))
++                .await
++                .map(|_| ()),
++        }
++    } else {
++        match at.cmd_timeout("AT+EFUN=0", Duration::from_secs(10)).await {
++            Ok(_) => Ok(()),
++            Err(_) => at
++                .cmd_timeout("AT+CFUN=4", Duration::from_secs(10))
++                .await
++                .map(|_| ()),
++        }
++    }
++}
++
+ async fn life(d: &mut Daemon<'_>, cfg: &AtConfig) -> Result<End, String> {
+     let mut props = ModemProps::starting(d.settings.sim_slot);
+     d.bus.publish_modem(&props);
+@@ -916,7 +936,9 @@ async fn life(d: &mut Daemon<'_>, cfg: &AtConfig) -> Result<End, String> {
+         "AT+CREG=2",
+         "AT+CEREG=2",
+         "AT+C5GREG=2",
++        "AT+ESIMS=1",
+         "AT+CMGF=0",
++        "AT+CGSMS=2",
+         "AT+CNMI=2,2,0,1,0",
+         "AT+CLIP=1",
+         "AT+COPS=3,0",
+@@ -930,13 +952,23 @@ async fn life(d: &mut Daemon<'_>, cfg: &AtConfig) -> Result<End, String> {
+     if let Ok(lines) = at.cmd("AT+CFUN?").await {
+         let is_on = lines.iter().any(|l| l.contains("+CFUN: 1"));
+         if d.settings.radio_enabled && !is_on {
+-            if let Err(e) = at.cmd_timeout("AT+CFUN=1", Duration::from_secs(10)).await {
+-                log(format!("AT+CFUN=1: {e}"));
++            if let Err(e) = set_radio_power(&at, true).await {
++                log(format!("radio power on: {e}"));
+             }
+-        } else if !d.settings.radio_enabled && is_on {
+-            if let Err(e) = at.cmd_timeout("AT+CFUN=4", Duration::from_secs(10)).await {
+-                log(format!("AT+CFUN=4: {e}"));
++            if let Ok(sl) = at.cmd("AT+ESIMS?").await
++                && sl.iter().any(|l| {
++                    l.strip_prefix("+ESIMS:")
++                        .and_then(|r| r.trim().parse::<u32>().ok())
++                        == Some(0)
++                })
++            {
++                let _ = at.cmd("AT+ESIMPOWER=11").await;
+             }
++        } else if !d.settings.radio_enabled
++            && is_on
++            && let Err(e) = set_radio_power(&at, false).await
++        {
++            log(format!("radio power off: {e}"));
+         }
+     }
+ 
+@@ -1130,26 +1162,31 @@ impl AtLife {
+             {
+                 self.props.number = num;
+             }
++            let _ = self.at.cmd("AT+CMGF=0").await;
++            let _ = self.at.cmd("AT+CGSMS=2").await;
++            let _ = self.at.cmd("AT+CNMI=2,2,0,1,0").await;
+             self.drain_stored_sms(d).await;
+         }
+ 
+-        // Configure initial EPS attach APN and enable 5G/4G/3G/2G RAT mode once
++        // Configure initial EPS attach APN and RAT mode once on MOLY modems.
++        // On MediaTek Gen93 (MD6293, +ERAT mode 3), overwriting cid 0 to IPv4-only
++        // or calling AT+ERAT=6 breaks Jio 4G VoLTE attach.
+         if self.imsi.is_some() && !self.rat_configured {
+             self.rat_configured = true;
+-            let apn_name = self.pick_apn();
+-            if !apn_name.is_empty() {
+-                let _ = self
+-                    .at
+-                    .cmd(&format!(r#"AT+CGDCONT=0,"IP","{apn_name}""#))
+-                    .await;
+-            }
+             let current_mode = self
+                 .at
+                 .cmd("AT+ERAT?")
+                 .await
+                 .ok()
+                 .and_then(|l| parse_erat_mode(&l));
+-            if current_mode != Some(22) {
++            if current_mode != Some(22) && current_mode != Some(3) {
++                let apn_name = self.pick_apn();
++                if !apn_name.is_empty() {
++                    let _ = self
++                        .at
++                        .cmd(&format!(r#"AT+CGDCONT=0,"IP","{apn_name}""#))
++                        .await;
++                }
+                 if self.at.cmd("AT+ERAT=22").await.is_ok() {
+                     log("enabled 5G/4G/3G/2G RAT mode (AT+ERAT=22)");
+                 } else if self.at.cmd("AT+ERAT=6").await.is_ok() {
+@@ -1295,7 +1332,7 @@ impl AtLife {
+             Ok(sess) => {
+                 if let Err(e) = self.configure_interface(d, &sess).await {
+                     log(format!("interface setup failed: {e}"));
+-                    let _ = self.at.cmd("AT+CGACT=0,1").await;
++                    self.deactivate_pdp_at().await;
+                     self.schedule_retry(d, &e);
+                     return;
+                 }
+@@ -1325,12 +1362,18 @@ impl AtLife {
+         }
+     }
+ 
++    async fn deactivate_pdp_at(&self) -> bool {
++        let cgact = self.at.cmd("AT+CGACT=0,1").await.is_ok();
++        let eapn = self.at.cmd("AT+EAPNACT=0,1,1").await.is_ok();
++        cgact || eapn
++    }
++
+     async fn activate_pdp(&mut self, apn_name: &str) -> Result<DataSession, String> {
+         // Deactivate any leftover PDP context on cid 1 (e.g. after a dmail restart)
+         // before reconfiguring CGDCONT, otherwise MOLY returns +CME ERROR: 5847.
+         // When cid 1 was actually active, wait briefly for MD1's async LHIF/EIF
+         // teardown to finish before reactivating, or the new bearer has no RX path.
+-        if self.at.cmd("AT+CGACT=0,1").await.is_ok() {
++        if self.deactivate_pdp_at().await {
+             Timer::after(Duration::from_millis(800)).await;
+         }
+         // Drain any stale +EIF URCs queued before this activation while preserving
+@@ -1341,24 +1384,55 @@ impl AtLife {
+                 self.pending_urcs.push_back(urc);
+             }
+         }
+-        let _ = self
+-            .at
+-            .cmd(&format!(r#"AT+CGDCONT=0,"IP","{apn_name}""#))
+-            .await;
+         self.at
+             .cmd(&format!(r#"AT+CGDCONT=1,"IP","{apn_name}""#))
+             .await?;
+ 
+-        self.at
++        if self
++            .at
+             .cmd_timeout("AT+CGACT=1,1", AT_ACTIVATE_TIMEOUT)
+-            .await?;
++            .await
++            .is_err()
++        {
++            // MediaTek Gen93 (MD6293, e.g. MT6771) rejects AT+CGACT=1,1 (+CME ERROR: 5745)
++            // and activates PDNs via AT+EDALLOW=1 + AT+EAPNACT=1,"<apn>","default",0.
++            let _ = self.at.cmd("AT+EDALLOW=1").await;
++            self.at
++                .cmd_timeout(
++                    &format!(r#"AT+EAPNACT=1,"{apn_name}","default",0"#),
++                    AT_ACTIVATE_TIMEOUT,
++                )
++                .await?;
++        } else {
++            let _ = self
++                .at
++                .cmd(&format!(r#"AT+CGDCONT=0,"IP","{apn_name}""#))
++                .await;
++        }
+ 
+-        // MediaTek MOLY announces which ccmni<N> channel received the bearer via
++        // MediaTek MOLY/Gen93 announces which ccmni<N> channel received the bearer via
+         // `+EIF: <trans*100 + N>, ifup, 1, <ip>, 0` either just before or shortly
+-        // after AT+CGACT=1,1 completes. Wait up to 600 ms to capture it.
++        // after activation completes. Check queued URCs and wait up to 600 ms.
+         let mut chosen_eif: Option<(u32, u32)> = None;
++        let mut eif_ip: Option<Ipv4Addr> = None;
+         let deadline = Instant::now() + Duration::from_millis(600);
+         loop {
++            if let Ok(urc) = self.at.urc_rx.try_recv() {
++                match urc {
++                    Urc::Line(line) => {
++                        if let Some((eif_id, idx, ip)) = parse_eif_ifup(&line) {
++                            chosen_eif = Some((eif_id, idx));
++                            eif_ip = ip;
++                            break;
++                        }
++                        if !line.starts_with("+EIF:") {
++                            self.pending_urcs.push_back(Urc::Line(line));
++                        }
++                    }
++                    other => self.pending_urcs.push_back(other),
++                }
++                continue;
++            }
+             let rem = deadline.saturating_duration_since(Instant::now());
+             if rem.is_zero() {
+                 break;
+@@ -1370,8 +1444,9 @@ impl AtLife {
+             .await;
+             match next {
+                 Some(Ok(Urc::Line(line))) => {
+-                    if let Some((eif_id, idx, _ip)) = parse_eif_ifup(&line) {
++                    if let Some((eif_id, idx, ip)) = parse_eif_ifup(&line) {
+                         chosen_eif = Some((eif_id, idx));
++                        eif_ip = ip;
+                         break;
+                     }
+                     if !line.starts_with("+EIF:") {
+@@ -1383,13 +1458,32 @@ impl AtLife {
+             }
+         }
+ 
+-        let addr_lines = self.at.cmd("AT+CGPADDR=1").await?;
+-        let address =
+-            parse_cgpaddr(&addr_lines).ok_or_else(|| "no IPv4 address in +CGPADDR".to_string())?;
++        let address = match self
++            .at
++            .cmd("AT+CGPADDR=1")
++            .await
++            .ok()
++            .and_then(|l| parse_cgpaddr(&l))
++        {
++            Some(ip) => ip,
++            None => match self
++                .at
++                .cmd("AT+CGPADDR=0")
++                .await
++                .ok()
++                .and_then(|l| parse_cgpaddr(&l))
++            {
++                Some(ip) => ip,
++                None => eif_ip.ok_or_else(|| "no IPv4 address in +CGPADDR/+EIF".to_string())?,
++            },
++        };
+ 
+         let (dns, mtu) = match self.at.cmd("AT+CGCONTRDP=1").await {
+             Ok(lines) => parse_cgcontrdp(&lines),
+-            Err(_) => (Vec::new(), None),
++            Err(_) => match self.at.cmd("AT+CGCONTRDP=0").await {
++                Ok(lines) => parse_cgcontrdp(&lines),
++                Err(_) => (Vec::new(), None),
++            },
+         };
+ 
+         let (iface, eif_id) = match chosen_eif {
+@@ -1446,7 +1540,7 @@ impl AtLife {
+             }
+             let _ = self.nl.del_address(&sess.iface, sess.address, 32);
+             let _ = self.nl.set_down(&sess.iface);
+-            let _ = self.at.cmd("AT+CGACT=0,1").await;
++            self.deactivate_pdp_at().await;
+             self.dns_default = None;
+         }
+         d.bus.update_data(|p| {
+@@ -1520,14 +1614,16 @@ impl AtLife {
+                         {
+                             return;
+                         }
+-                        // Confirm cid 1 is actually deactivated (ignore stale ifdown
+-                        // queued by our own AT+CGACT=0,1 during activation).
+-                        let still_active = self
++                        // Confirm PDN is actually deactivated (ignore stale ifdown
++                        // queued by our own teardown during activation).
++                        let cgact_active = self
+                             .at
+                             .cmd("AT+CGACT?")
+                             .await
+                             .ok()
+                             .is_some_and(|ls| ls.iter().any(|l| l.trim() == "+CGACT: 1,1"));
++                        let still_active =
++                            cgact_active || self.at.cmd(r#"AT+EPDN=0,"addr""#).await.is_ok();
+                         if !still_active {
+                             log(format!("data dropped by network ({line})"));
+                             self.disconnect_data(d, "disconnected").await;
+@@ -1536,6 +1632,11 @@ impl AtLife {
+                             }
+                         }
+                     }
++                } else if line == "+EIND: 1" {
++                    let _ = self.at.cmd("AT+CMGF=0").await;
++                    let _ = self.at.cmd("AT+CGSMS=2").await;
++                    let _ = self.at.cmd("AT+CNMI=2,2,0,1,0").await;
++                    self.drain_stored_sms(d).await;
+                 } else if line.starts_with("+CREG:")
+                     || line.starts_with("+CEREG:")
+                     || line.starts_with("+C5GREG:")
+@@ -1766,21 +1867,13 @@ impl AtLife {
+                 if !powered {
+                     self.retry_at = None;
+                     self.disconnect_data(d, "off").await;
+-                    let r = self
+-                        .at
+-                        .cmd_timeout("AT+CFUN=4", Duration::from_secs(10))
++                    let r = set_radio_power(&self.at, false)
+                         .await
+-                        .map(|_| ())
+                         .map_err(Error::Failed);
+                     self.refresh_modem(d).await;
+                     let _ = reply.try_send(r);
+                 } else {
+-                    let r = self
+-                        .at
+-                        .cmd_timeout("AT+CFUN=1", Duration::from_secs(10))
+-                        .await
+-                        .map(|_| ())
+-                        .map_err(Error::Failed);
++                    let r = set_radio_power(&self.at, true).await.map_err(Error::Failed);
+                     let _ = reply.try_send(r);
+                     self.refresh_modem(d).await;
+                     self.maybe_connect_data(d).await;
+@@ -1796,14 +1889,9 @@ impl AtLife {
+                     return None;
+                 }
+                 self.disconnect_data(d, "disconnected").await;
+-                let _ = self.at.cmd("AT+CFUN=0").await;
++                let _ = set_radio_power(&self.at, false).await;
+                 Timer::after(RADIO_OFF).await;
+-                let r = self
+-                    .at
+-                    .cmd_timeout("AT+CFUN=1", Duration::from_secs(10))
+-                    .await
+-                    .map(|_| ())
+-                    .map_err(Error::Failed);
++                let r = set_radio_power(&self.at, true).await.map_err(Error::Failed);
+                 let _ = reply.try_send(r);
+                 self.refresh_modem(d).await;
+                 self.maybe_connect_data(d).await;
