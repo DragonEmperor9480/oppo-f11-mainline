@@ -1,0 +1,19 @@
+#!/bin/sh
+# Run on the F11. Report the data connection separately from chip detection.
+set -eu
+cd /sys/class/power_supply
+c=bq256xx-charger
+b=bq27411-0
+read -r udc < /sys/class/udc/11201000.usb/state
+type=$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$c/usb_type")
+case "$(cat "$c/online"):$udc:$type" in
+	0:*) source=offline ;;
+	1:*:CDP) source=charging-host ;;
+	1:configured:*|1:addressed:*|1:suspended:*) source=usb-host ;;
+	1:*:DCP) source=dedicated-charger ;;
+	*) source=unclassified ;;
+esac
+printf '%s source=%s usb=%s chip=%s input_uA=%s charge_uA=%s target_uV=%s status=%s temp_dC=%s battery_uA=%s soc=%s%%\n' \
+	"$(date -Iseconds)" "$source" "$udc" "$type" "$(cat "$c/input_current_limit")" \
+	"$(cat "$c/constant_charge_current")" "$(cat "$c/constant_charge_voltage")" \
+	"$(cat "$c/status")" "$(cat "$b/temp")" "$(cat "$b/current_now")" "$(cat "$b/capacity")"
