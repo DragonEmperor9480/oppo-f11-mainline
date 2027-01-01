@@ -19,12 +19,56 @@ enable serial-getty@.service ttyGS0
 enable sshd.service
 enable f11-consys.service
 enable mtk-ccci-fsd.service
+enable f11-wifi-wpa2.path
 EOF
 mkdir -p "$R/etc/systemd/system/getty.target.wants" "$R/etc/systemd/system/multi-user.target.wants"
 ln -sf /usr/lib/systemd/system/serial-getty@.service \
 	"$R/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service"
 ln -sf /usr/lib/systemd/system/sshd.service \
 	"$R/etc/systemd/system/multi-user.target.wants/sshd.service"
+ln -sf /etc/systemd/system/f11-wifi-wpa2.path \
+	"$R/etc/systemd/system/multi-user.target.wants/f11-wifi-wpa2.path"
+
+# plasma-nm writes key-mgmt=sae for mixed WPA2/WPA3 APs even though wlan_drv_gen3
+# does not support SAE. Auto-convert new SAE profiles to WPA2-PSK (pmf=1).
+mkdir -p "$R/usr/local/libexec" "$R/etc/systemd/system"
+cat <<'EOF' > "$R/usr/local/libexec/f11-wifi-wpa2-fix"
+#!/bin/sh
+for f in /etc/NetworkManager/system-connections/*.nmconnection; do
+    [ -f "$f" ] || continue
+    grep -q "^key-mgmt=sae$" "$f" || continue
+    uuid=$(awk -F= "/^uuid=/{print \$2; exit}" "$f")
+    [ -n "$uuid" ] || continue
+    logger -t f11-wifi-wpa2 "Converting SAE profile $uuid to wpa-psk for wlan_drv_gen3"
+    nmcli connection modify uuid "$uuid" wifi-sec.key-mgmt wpa-psk wifi-sec.pmf 1 || continue
+    state=$(nmcli -g GENERAL.STATE connection show uuid "$uuid" 2>/dev/null || true)
+    case "$state" in
+        activating*) nmcli connection up uuid "$uuid" || true ;;
+    esac
+done
+EOF
+chmod 755 "$R/usr/local/libexec/f11-wifi-wpa2-fix"
+
+cat <<'EOF' > "$R/etc/systemd/system/f11-wifi-wpa2.path"
+[Unit]
+Description=Watch NetworkManager connections for unsupported WPA3-SAE on MT6631
+
+[Path]
+PathChanged=/etc/NetworkManager/system-connections
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat <<'EOF' > "$R/etc/systemd/system/f11-wifi-wpa2.service"
+[Unit]
+Description=Fallback WPA3-SAE Wi-Fi profiles to WPA2-PSK on MT6631
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/f11-wifi-wpa2-fix
+EOF
 
 # Fedora's 85-nm-unmanaged.rules marks DEVTYPE=gadget interfaces unmanaged.
 # Force usb0 managed and configure static 172.16.42.1/24 for USB SSH.
