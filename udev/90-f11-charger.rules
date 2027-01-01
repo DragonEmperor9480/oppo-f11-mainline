@@ -1,0 +1,5 @@
+# v41 and later manage limits in the kernel. Keep the override for v39/v40 only.
+# OPPO F11: the 4.4 V-class battery is charged to 4.385 V by stock.
+# The bq256xx driver starts at 4.2 V (~90 %); raise it to the DT cap
+# (constant-charge-voltage-max-microvolt = 4.368 V).
+ACTION=="add", SUBSYSTEM=="power_supply", KERNEL=="bq256xx-charger", TEST!="device/of_node/ti,charge-temperature-limits-celsius", ATTR{constant_charge_voltage}="4368000"

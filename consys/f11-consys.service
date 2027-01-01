@@ -1,0 +1,19 @@
+[Unit]
+Description=MediaTek CONSYS Wi-Fi/Bluetooth (MT6771 + MT6631)
+After=systemd-modules-load.service local-fs.target
+Before=NetworkManager.service bluetooth.service
+
+[Service]
+Type=forking
+ExecStartPre=/usr/sbin/modprobe mtk_btif
+ExecStartPre=/usr/sbin/modprobe wmt_drv
+ExecStartPre=/usr/sbin/modprobe wmt_chrdev_wifi
+ExecStartPre=/usr/sbin/modprobe wlan_drv_gen3
+# Leaves a responder on /dev/stpwmt and powers Wi-Fi on
+ExecStart=/usr/local/bin/wmt_loader --daemon --wifi
+ExecStartPost=-/usr/sbin/modprobe bt_drv
+ExecStartPost=-/usr/sbin/modprobe mtk_bt_hci
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
