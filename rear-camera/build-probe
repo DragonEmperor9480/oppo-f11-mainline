@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+export ARCH=arm64 LLVM=1
+export O=/run/media/shura/sata_ssd/spartan-linux/out-oppo
+K=$O/../linux-mt6771
+P=$(cd "$(dirname "$0")"/.. && pwd)
+B=$P/rear-camera
+cd "$K"
+git worktree list
+test "$(git branch --show-current)" = mt6771-oppo-op4883
+bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
+    --bind "$B" "$B" --bind "$B/out-oppo" "$O" --chdir "$PWD" \
+    make O="$O" M="$B/probe" modules

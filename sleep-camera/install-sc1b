@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -r) == 7.4.0-rc7-f11-sc1+ ]]
+dev=/dev/disk/by-partlabel/boot
+[[ $(readlink -f "$dev") == /dev/mmcblk0p33 && $(blockdev --getsize64 "$dev") == 33554432 ]]
+work=$(mktemp -d /var/tmp/sc1b.XXXXXX)
+cd "$work"
+cp /home/ezio/sc1/boot-sc1b.img .
+echo "3ebca8e0e54b67f41e3093a3d807d17668bec9209b064369e6e92b1b65984d01  boot-sc1b.img" | sha256sum -c -
+dd if="$dev" of=boot-sc1.bin bs=1M conv=fsync status=none
+cmp boot-sc1.bin "$dev"
+echo "Rollback in $work"
+[[ $(head -c 8331264 boot-sc1.bin | sha256sum | cut -d' ' -f1) == 69e760c495399606485019b7f8dbf919d878bb8017e76d3e8c0e57d0168b0ee8 ]]
+sync
+if ! dd if=boot-sc1b.img of="$dev" bs=1M conv=fsync || ! cmp -n "$(stat -c%s boot-sc1b.img)" boot-sc1b.img "$dev"; then
+ dd if=boot-sc1.bin of="$dev" bs=1M conv=fsync
+ cmp boot-sc1.bin "$dev"
+ exit 1
+fi
+echo 'SC1b verified'
+systemctl reboot

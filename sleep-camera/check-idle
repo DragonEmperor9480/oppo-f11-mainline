@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+t=$(mktemp)
+trap 'rm -f "$t"' EXIT
+cp /home/ezio/sc1/test-sleep "$t"
+echo "5d09770a21f0e67f8f93e806f1770ead5cf5c498de73e7cf838eea0dd5fd34d6  $t" | sha256sum -c -
+udc=/sys/class/udc/11201000.usb/soft_connect
+bt=$(bluetoothctl show | grep -c 'Powered: yes' || :)
+restore() {
+    echo connect >"$udc" || :
+    printf 1 >/dev/wmtWifi || :
+    if ((bt)); then bluetoothctl power on || :; fi
+    rm -f "$t"
+}
+trap restore EXIT
+if ((bt)); then bluetoothctl power off; fi
+printf 0 >/dev/wmtWifi || [[ ! -d /sys/class/net/wlan0 ]]
+sleep 2
+grep -E 'mt6397-rtc|mtk-pmic-keys' /proc/interrupts
+echo disconnect >"$udc"
+sleep 3
+rc=0
+bash "$t" s2idle || rc=$?
+grep -E 'mt6397-rtc|mtk-pmic-keys' /proc/interrupts
+cat /sys/power/pm_wakeup_irq || :
+exit "$rc"

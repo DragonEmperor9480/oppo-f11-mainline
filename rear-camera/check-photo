@@ -1,0 +1,24 @@
+#!/bin/bash
+# Local raw viewfinder. No frames are written to disk.
+set -euo pipefail
+cd "$(dirname "$0")"
+exec 9>"${XDG_RUNTIME_DIR:?}/f11-front.lock"
+flock -n 9 || exit 0
+bash test-rear --configure-only >/dev/null
+sensor=$(media-ctl -d /dev/media0 -e 'f11-rear 4-002d')
+video=$(media-ctl -d /dev/media0 -e '1a050510.camsv video stream')
+ctl() {
+    v4l2-ctl -d "$sensor" --set-ctrl "exposure=$1,analogue_gain=$2"
+}
+trap 'ctl 1800 128' EXIT
+if [[ $# -eq 0 || $1 == auto ]]; then
+    ctl 1000 64
+    settings=$(timeout 10 v4l2-ctl -d "$video" --stream-mmap=4 --stream-count=4 --stream-to=- | ./meter-rear)
+    read -r lines gain <<<"$settings"
+    ctl "$lines" "$gain"
+else
+    ctl "${1:-2100}" "${2:-256}"
+fi
+export GDK_BACKEND=wayland
+lens=$(media-ctl -d /dev/media0 -e 'ak7375 4-000c' 2>/dev/null || true)
+./test-shutter "$video" "${3:-0}" "$lens"

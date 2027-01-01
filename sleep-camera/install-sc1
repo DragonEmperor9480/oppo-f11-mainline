@@ -1,0 +1,35 @@
+#!/bin/bash
+set -eu
+set -o pipefail
+umask 077
+dev=/dev/disk/by-partlabel/boot
+old=7.4.0-rc7+
+new=7.4.0-rc7-f11-sc1+
+test "$(uname -r)" = "$old"
+test "$(readlink -f "$dev")" = /dev/mmcblk0p33
+test "$(blockdev --getsize64 "$dev")" = 33554432
+test ! -e /usr/lib/modules/$new
+test ! -e /usr/lib/firmware/samsung/s5k3p9sp.bin
+work=$(mktemp -d /var/tmp/sc1.XXXXXX)
+cd "$work"
+cp /home/ezio/sc1/{boot-sc1.img,modules-sc1.tar.gz} .
+echo "69e760c495399606485019b7f8dbf919d878bb8017e76d3e8c0e57d0168b0ee8  boot-sc1.img
+5d5ef463d05ae54f9553900f6c70688a0ca8eb5e157fdb1da0e30784f7a888f2  modules-sc1.tar.gz" | sha256sum -c -
+dd if="$dev" of=boot-v55.bin bs=1M conv=fsync status=none
+cmp boot-v55.bin "$dev"
+sha256sum boot-v55.bin
+echo "Rollback in $work"
+test "$(head -c 8163328 boot-v55.bin | sha256sum |cut -d' ' -f1)" = 8cacb7c3ebbd39c35eab10bc106070bee586285a271dbcce1ef4c126a81af3d7
+umask 022
+tar -xzf modules-sc1.tar.gz -C / --no-overwrite-dir
+cp -a /usr/lib/modules/$old/{firmware,fingerprint} /usr/lib/modules/$new/
+depmod -a "$new"
+for m in mtk-camsv mtk-seninf mtk_bt_hci wlan_drv_gen3; do modprobe -S "$new" --show-depends "$m" >/dev/null; done
+sync
+if ! dd if=boot-sc1.img of="$dev" bs=1M conv=fsync || ! cmp -n 8331264 boot-sc1.img "$dev"; then
+ dd if=boot-v55.bin of="$dev" bs=1M conv=fsync
+ cmp boot-v55.bin "$dev"
+ exit 1
+fi
+echo "SC1 boot verified"
+systemctl reboot

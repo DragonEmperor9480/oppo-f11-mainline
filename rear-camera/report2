@@ -1,0 +1,13 @@
+#!/bin/bash
+set -eu
+uname -a
+journalctl -b -k -o cat |grep -Ei 'f11-rear|s5kgm1sp|gc5035|s5k3p9sp|11009000.i2c|vcama[12]|rear-dvdd' || :
+for id in 2-0037 4-002d 4-0010; do
+    dev="/sys/bus/i2c/devices/$id"
+    if [[ -L $dev/driver ]]; then
+        echo "$id $(cat "$dev/name") bound to $(basename "$(readlink "$dev/driver")")"
+    else
+        echo "$id unbound"
+    fi
+done
+media-ctl -d /dev/media0 -p |grep 'entity '

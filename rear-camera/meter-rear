@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Estimate one initial exposure from the last of four local raw frames."""
+import sys
+from statistics import median
+
+for _ in range(4):
+    frame = sys.stdin.buffer.read(2000 * 1500)
+    if len(frame) != 2000 * 1500:
+        raise SystemExit("Incomplete meter frame")
+# Black is near 16 on RC2. Use a sparse sample across all Bayer positions.
+pixels = sorted(frame[::503])
+signal = max(1, median(pixels) - 16, (pixels[len(pixels) * 97 // 100] - 16) / 3)
+# Initial exposure is 1000 lines at gain 64. Prefer a longer exposure
+# before raising analogue gain, with headroom for highlights.
+product = int(1000 * 64 * 45 / signal)
+lines = min(2400, max(8, product // 32))
+gain = min(512, max(32, product // lines))
+print(lines, gain)

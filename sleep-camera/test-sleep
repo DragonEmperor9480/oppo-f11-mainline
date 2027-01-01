@@ -1,0 +1,61 @@
+#!/bin/bash
+# Run locally as root on the SC1 phone, one stage per invocation.
+set -euo pipefail
+[[ $(uname -r) == *-f11-sc1* && $EUID == 0 ]] || exit 1
+cd /sys/power
+mode=${1:-report}
+cat state mem_sleep pm_test
+grep -H . suspend_stats/{success,fail,last_failed_dev,last_failed_step} || true
+[[ $mode == report ]] && exit 0
+case "$mode" in
+    devices|s2idle|deep) ;;
+    *) echo 'Expected report, devices, s2idle or deep' >&2; exit 2 ;;
+esac
+grep -Fq '[none]' pm_test
+previous=$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' mem_sleep)
+[[ -n $previous ]]
+armed=0
+conf=/run/systemd/sleep.conf.d/zz-f11-test.conf
+mkdir -p /run/systemd/sleep.conf.d
+[[ ! -e $conf ]]
+cleanup() {
+    rm -f "$conf"
+    echo none > pm_test
+    echo "$previous" > mem_sleep
+    if ((armed)); then rtcwake -d rtc0 -m disable; fi
+}
+trap cleanup EXIT
+if [[ $mode == devices ]]; then
+    echo s2idle >mem_sleep
+    echo devices >pm_test
+else
+    grep -qw "$mode" mem_sleep
+    [[ $(cat /sys/class/rtc/rtc0/device/power/wakeup) == enabled ]]
+    [[ -z $(cat /sys/class/rtc/rtc0/wakealarm) ]]
+    echo "$mode" >mem_sleep
+    rtcwake -d rtc0 -m no -s 12
+    armed=1
+fi
+state=freeze
+[[ $mode != deep ]] || state=mem
+printf '[Sleep]\nAllowSuspend=yes\nSuspendState=\nSuspendState=%s\nMemorySleepMode=\nMemorySleepMode=%s\n' "$state" "$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' mem_sleep)" >"$conf"
+fail=$(cat suspend_stats/fail)
+before=$(cat suspend_stats/success)
+start=$(date +%s)
+systemctl suspend
+# systemctl can return once the request is queued.
+for i in {1..40}; do
+    if (( $(cat suspend_stats/success) > before )); then
+        elapsed=$(( $(date +%s) - start ))
+        echo "completed $mode cycle in $elapsed s"
+        if [[ $mode != devices && $elapsed -lt 10 ]]; then
+            echo 'Early wake. Inspect the kernel wake log.' >&2
+            exit 1
+        fi
+        exit 0
+    fi
+    (( $(cat suspend_stats/fail) == fail )) || exit 1
+    sleep 1
+done
+echo 'No successful suspend cycle recorded' >&2
+exit 1

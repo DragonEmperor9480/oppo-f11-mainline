@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -r) == 7.4.0-rc7-f11-sc1+ ]]
+dev=/dev/disk/by-partlabel/boot
+[[ $(readlink -f "$dev") == /dev/mmcblk0p33 && $(blockdev --getsize64 "$dev") == 33554432 ]]
+work=$(mktemp -d /var/tmp/sc1d.XXXXXX)
+cd "$work"
+cp /home/ezio/sc1/boot-sc1d.img .
+echo "7944d1325a12d44ff92ae9f4de0b5a964dbf491f84e627f18a86fa8d11b39f64  boot-sc1d.img" | sha256sum -c -
+dd if="$dev" of=boot-sc1b.bin bs=1M conv=fsync status=none
+cmp boot-sc1b.bin "$dev"
+echo "Rollback in $work"
+[[ $(head -c 8331264 boot-sc1b.bin | sha256sum | cut -d' ' -f1) == 3ebca8e0e54b67f41e3093a3d807d17668bec9209b064369e6e92b1b65984d01 ]]
+for file in /sys/fs/pstore/console-ramoops*; do
+    [[ -f "$file" ]] || continue
+    grep -aE "PM: |CPU[0-9]+:|suspend|wakeup pending|panic|Oops|non-boot CPUs|psci:" "$file" | tail -22 || :
+done
+sync
+if ! dd if=boot-sc1d.img of="$dev" bs=1M conv=fsync || ! cmp -n "$(stat -c%s boot-sc1d.img)" boot-sc1d.img "$dev"; then
+ dd if=boot-sc1b.bin of="$dev" bs=1M conv=fsync
+ cmp boot-sc1b.bin "$dev"
+ exit 1
+fi
+echo 'SC1d verified'
+systemctl reboot

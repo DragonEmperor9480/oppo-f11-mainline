@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"/../sleep-camera
+aarch64-linux-gnu-gcc -DF11_REAR -DF11_SHUTTER_TEST -O3 -Wall $(pkg-config --cflags-only-I gtk+-3.0) viewfinder.c \
+    -o ../rear-camera/test-shutter -Wl,--allow-shlib-undefined gtk-libs/*.so.* -lm

@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -r) == *-f11-sc1* ]]
+f=/usr/lib/firmware/samsung/s5kgm1sp-12mp.bin
+echo "68967b47b309bf3290f46b9817f8cf7951e92d77c4a837b70a12f7819dd78d97  $f" | sha256sum -c -
+exec 9</run/user/1000/f11-front.lock
+flock -n 9
+d=$(mktemp -d)
+cp "$f" "$d/orig"
+restore() {
+    cp "$d/orig" "$f"
+    runuser -u ezio -- bash /home/ezio/sc1/test-rear --configure-only
+}
+trap restore EXIT
+cd "$d"
+python3 - <<'PY'
+from pathlib import Path
+import struct
+raw=Path("orig").read_bytes()
+pairs=list(struct.iter_unpack(">HH",raw))
+meta={0x0d02:1,0x0114:0x300}
+for name, changes in [
+ ("image",meta),
+ ("long",dict(meta)|{0x0342:10048}),
+ ("half",dict(meta)|{0x0302:2,0x0310:72}),
+ ("divider",dict(meta)|{0x0300:16,0x0310:72}),
+ ("slow",dict(meta)|{0x0342:10048,0x0310:72}),
+]:
+    assert all(sum(k==a for k,v in pairs)==1 for a in changes)
+    Path(name).write_bytes(b''.join(struct.pack(">HH",k,changes.get(k,v)) for k,v in pairs))
+PY
+for variant in image long half divider slow; do
+    echo "Testing $variant"
+    cp "$variant" "$f"
+    runuser -u ezio -- bash /home/ezio/sc1/test-photo --configure-only
+    if timeout 3 v4l2-ctl -d /dev/video0 --stream-mmap=4 --stream-count=3 --stream-to=- |wc -c |grep -x 36000000; then
+        echo "Frames received from $variant"
+        break
+    fi
+    dmesg | grep -E 'camsv: (error|irq)|f11-rear .*Error' |tail -1 || :
+done

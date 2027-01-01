@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -r) == 7.4.0-rc7-f11-sc1+ ]]
+[[ $(cat /sys/class/power_supply/*/capacity |head -1) -ge 30 ]]
+! pgrep -x viewfinder-fast >/dev/null || exit 1
+! pgrep -x viewfinder-rear >/dev/null || exit 1
+dev=/dev/disk/by-partlabel/boot
+[[ $(readlink -f "$dev") == /dev/mmcblk0p33 && $(blockdev --getsize64 "$dev") == 33554432 ]]
+work=$(mktemp -d /var/tmp/af1.XXXXXX)
+cd "$work"
+cp /home/ezio/sc1/boot-af1.img .
+echo "8b5f3adfda52028c5b4c7844e20c65a130e490152392438b89908ab71db2fb0b  boot-af1.img" | sha256sum -c -
+dd if="$dev" of=boot-rc2.bin bs=1M conv=fsync status=none
+cmp boot-rc2.bin "$dev"
+echo "Rollback in $work"
+[[ $(head -c 8339456 boot-rc2.bin | sha256sum | cut -d' ' -f1) == a3c5d91579acdf5962f6a8aa60401553ecc00f93441c14f566001850e305060d ]]
+
+sync
+if ! dd if=boot-af1.img of="$dev" bs=1M conv=fsync || ! cmp -n "$(stat -c%s boot-af1.img)" boot-af1.img "$dev"; then
+ dd if=boot-rc2.bin of="$dev" bs=1M conv=fsync
+ cmp boot-rc2.bin "$dev"
+ exit 1
+fi
+echo 'AF1 verified'
+systemctl reboot

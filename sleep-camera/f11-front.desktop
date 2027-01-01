@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=F11 Front Camera
+Comment=Experimental live view. Live preview only.
+Exec=/home/ezio/sc1/front-preview
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Photography;

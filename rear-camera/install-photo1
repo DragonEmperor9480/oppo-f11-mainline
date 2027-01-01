@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -r) == 7.4.0-rc7-f11-sc1+ ]]
+[[ $(cat /sys/class/power_supply/*/capacity |head -1) -ge 30 ]]
+! pgrep -x viewfinder-fast >/dev/null || exit 1
+! pgrep -x viewfinder-rear >/dev/null || exit 1
+dev=/dev/disk/by-partlabel/boot
+[[ $(readlink -f "$dev") == /dev/mmcblk0p33 && $(blockdev --getsize64 "$dev") == 33554432 ]]
+work=$(mktemp -d /var/tmp/photo1.XXXXXX)
+cd "$work"
+cp /home/ezio/sc1/boot-photo1.img .
+echo "8e66e5fb8d8303f26ba4e16089df26851c27dbfa8648fab438fdc5d8cb8c3b21  boot-photo1.img" | sha256sum -c -
+dd if="$dev" of=boot-af1.bin bs=1M conv=fsync status=none
+cmp boot-af1.bin "$dev"
+echo "Rollback in $work"
+[[ $(head -c 8339456 boot-af1.bin | sha256sum | cut -d' ' -f1) == 8b5f3adfda52028c5b4c7844e20c65a130e490152392438b89908ab71db2fb0b ]]
+
+cp /home/ezio/sc1/s5kgm1sp-12mp.bin .
+echo "a6b0e1abd7855174206f1b35709d2a1c8ad5bf7a16b793a84c830493109a4da5  s5kgm1sp-12mp.bin" | sha256sum -c -
+test ! -e /usr/lib/firmware/samsung/s5kgm1sp-12mp.bin
+install -Dm644 s5kgm1sp-12mp.bin /usr/lib/firmware/samsung/s5kgm1sp-12mp.bin
+sync
+if ! dd if=boot-photo1.img of="$dev" bs=1M conv=fsync || ! cmp -n "$(stat -c%s boot-photo1.img)" boot-photo1.img "$dev"; then
+ dd if=boot-af1.bin of="$dev" bs=1M conv=fsync
+ cmp boot-af1.bin "$dev"
+ exit 1
+fi
+echo 'Photo1 verified'
+systemctl reboot

@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+bash test-front
+sensor=$(media-ctl -d /dev/media0 -e 's5k3p9sp 4-0010')
+video=$(media-ctl -d /dev/media0 -e '1a052510.camsv video stream')
+ctl() {
+    v4l2-ctl -d "$sensor" --set-ctrl "exposure=$1,analogue_gain=$2"
+}
+trap 'ctl 256 32' EXIT
+for settings in '256 32' '2200 32' '2200 256'; do
+    read -r exposure gain <<<"$settings"
+    ctl "$exposure" "$gain"
+    echo "Exposure $exposure gain $gain"
+    timeout 12 v4l2-ctl -d "$video" --stream-mmap=4 --stream-skip=3 --stream-count=2 --stream-to=- |
+    python -c '
+import sys
+for n in range(2):
+    frame = sys.stdin.buffer.read(2320 * 1744)
+    if len(frame) != 2320 * 1744:
+        raise SystemExit("incomplete frame")
+    print("levels", len(set(frame)), "mean", round(sum(frame)/len(frame),2), "min/max", min(frame), max(frame))'
+done

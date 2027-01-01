@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=F11 Rear Camera
+Comment=12 MP JPEG photos with tap to focus.
+Exec=/home/ezio/sc1/rear-preview
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Photography;

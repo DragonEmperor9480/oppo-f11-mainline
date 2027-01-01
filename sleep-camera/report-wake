@@ -1,0 +1,18 @@
+#!/bin/bash
+# Read-only. Run on Denial after the detached test or on the next boot.
+set -eu
+uname -a
+cat /proc/sys/kernel/random/boot_id
+cat /sys/power/{state,mem_sleep,pm_test}
+grep -H . /sys/power/suspend_stats/{success,fail,last_failed_dev,last_failed_step} || :
+grep -E 'mt6397-rtc|mtk-pmic-keys' /proc/interrupts
+ls /sys/class/{net,bluetooth}
+cat /sys/class/power_supply/*/status
+for boot in 0 -1; do
+    journalctl -b "$boot" -u f11-deep -u systemd-suspend.service --no-pager -o short-iso | tail -35
+    journalctl -b "$boot" -k -o cat --no-pager | grep -E 'PM: |Disabling non-boot CPUs|suspend|wakeup pending' | tail -20
+done
+for file in /sys/fs/pstore/console-ramoops* /var/lib/systemd/pstore/console-ramoops*; do
+    [[ -r "$file" && -f "$file" ]] || continue
+    grep -aE 'PM: |CPU[0-9]+:|suspend|wakeup pending|panic|Oops' "$file" | tail -20
+done

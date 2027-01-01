@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -r) == 7.4.0-rc7-f11-sc1+ ]]
+[[ $(cat /sys/class/power_supply/*/capacity |head -1) -ge 30 ]]
+! pgrep -x viewfinder-fast >/dev/null || exit 1
+dev=/dev/disk/by-partlabel/boot
+[[ $(readlink -f "$dev") == /dev/mmcblk0p33 && $(blockdev --getsize64 "$dev") == 33554432 ]]
+work=$(mktemp -d /var/tmp/rc2.XXXXXX)
+cd "$work"
+cp /home/ezio/sc1/boot-rc2.img .
+echo "a3c5d91579acdf5962f6a8aa60401553ecc00f93441c14f566001850e305060d  boot-rc2.img" | sha256sum -c -
+dd if="$dev" of=boot-rc1.bin bs=1M conv=fsync status=none
+cmp boot-rc1.bin "$dev"
+echo "Rollback in $work"
+[[ $(head -c 8337408 boot-rc1.bin | sha256sum | cut -d' ' -f1) == 825ad732f3da19a08a2c36d638f7ac175faa1475e85be18477ae83d65770fbe3 ]]
+
+cp /home/ezio/sc1/{s5kgm1sp,gc5035}.bin .
+echo "3fb4983297d372ae47a35a1da78934f0af2fbd2145b8682ae89f517cb8623338  s5kgm1sp.bin
+1c5937511496a27fccd4c347bdfa7efddf3180561edf6cf98512ce79e624fad6  gc5035.bin" | sha256sum -c -
+test ! -e /usr/lib/firmware/samsung/s5kgm1sp.bin
+test ! -e /usr/lib/firmware/galaxycore/gc5035.bin
+install -Dm644 s5kgm1sp.bin /usr/lib/firmware/samsung/s5kgm1sp.bin
+install -Dm644 gc5035.bin /usr/lib/firmware/galaxycore/gc5035.bin
+sync
+if ! dd if=boot-rc2.img of="$dev" bs=1M conv=fsync || ! cmp -n "$(stat -c%s boot-rc2.img)" boot-rc2.img "$dev"; then
+ dd if=boot-rc1.bin of="$dev" bs=1M conv=fsync
+ cmp boot-rc1.bin "$dev"
+ exit 1
+fi
+echo 'RC2 verified'
+systemctl reboot

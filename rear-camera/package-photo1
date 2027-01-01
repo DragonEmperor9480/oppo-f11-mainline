@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+test "$(cat out-oppo/include/config/kernel.release)" = 7.4.0-rc7-f11-sc1+
+python3 ../tools/mkimg.py --template ../../backup/boot.bin --kernel out-oppo/arch/arm64/boot/Image.gz --dtb out-oppo/arch/arm64/boot/dts/mediatek/mt6771-oppo-cph1911.dtb --ramdisk ../initramfs-v55.cpio.gz --out boot-photo1.img --partsize 33554432
+sha256sum boot-photo1.img boot-af1.img s5kgm1sp-12mp.bin s5kgm1sp.bin gc5035.bin >SHA256SUMS-photo1
+cat SHA256SUMS-photo1

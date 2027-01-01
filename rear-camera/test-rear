@@ -1,0 +1,29 @@
+#!/bin/bash
+# Discard raw frames after counting bytes. No photos are retained.
+set -euo pipefail
+[[ $(uname -r) == *-f11-sc1* ]] || exit 1
+sensor='f11-rear 4-002d'
+capture='1a050510.camsv'
+media=
+for m in /dev/media*; do
+    [[ -c $m ]] || continue
+    graph=$(media-ctl -d "$m" -p)
+    if [[ $graph == *"$sensor"* && $graph == *"$capture"* ]]; then
+        media=$m
+        break
+    fi
+done
+[[ -n $media ]] || { echo 'Incomplete camera graph. Check chip ID and SENINF binding.' >&2; exit 1; }
+video=$(media-ctl -d "$media" -e "$capture video stream")
+for pad in "$sensor:0" "1a040000.seninf:0" "$capture:0"; do
+    media-ctl -d "$media" -V "\"${pad%:*}\":${pad##*:} [fmt:SGBRG10_1X10/2000x1500]"
+done
+formats=$(v4l2-ctl -d "$video" --list-formats 0x300e)
+fmt=$(sed -n "s/.*'\\(....\\)'.*/\\1/p" <<<"$formats" | head -1)
+[[ -n $fmt ]]
+v4l2-ctl -d "$video" --set-fmt-video="width=2000,height=1500,pixelformat=$fmt"
+[[ ${1:-} != --configure-only ]] || exit 0
+v4l2-ctl -d "$video" --get-fmt-video
+bytes=$(timeout 20 v4l2-ctl -d "$video" --stream-mmap=4 --stream-count=3 --stream-to=- | wc -c)
+echo "$bytes bytes received"
+(( bytes >= 2000 * 1500 * 3 ))

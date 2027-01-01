@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+K=/run/media/shura/sata_ssd/spartan-linux/linux-mt6771
+test "$(git -C "$K" branch --show-current)" = mt6771-oppo-op4883
+test "$(git -C "$K" rev-parse HEAD)" = "$(cat revision)"
+release=$(cat out-oppo/include/config/kernel.release)
+[[ $release == *-f11-sc1* ]]
+mod=payload/usr/lib/modules/$release
+mkdir -p "$mod/updates" payload/usr/lib/firmware/samsung
+cp -a "modules/lib/modules/$release"/{kernel,modules.order,modules.builtin,modules.builtin.modinfo} "$mod/"
+cp consys/{bt_drv,mtk_bt_hci,mtk_btif,wmt_chrdev_wifi,wmt_drv}.ko consys/src/wlan/core/gen3/wlan_drv_gen3.ko "$mod/updates/"
+install -m644 ../firmware/camera/s5k3p9sp.bin payload/usr/lib/firmware/samsung/
+depmod -b payload -m /usr/lib/modules -e -F out-oppo/System.map "$release" 2>depmod.log
+if [[ -s depmod.log ]]; then cat depmod.log; exit 1; fi
+for f in $(find "$mod" -name '*.ko'); do
+    test "$(modinfo -F vermagic "$f" | cut -d' ' -f1)" = "$release"
+done
+tar --owner=0 --group=0 -C payload -czf modules-sc1.tar.gz usr
+boot=out-oppo/arch/arm64/boot
+python3 ../tools/mkimg.py --template ../../backup/boot.bin --kernel "$boot/Image.gz" \
+    --dtb "$boot/dts/mediatek/mt6771-oppo-cph1911.dtb" \
+    --ramdisk ../initramfs-v55.cpio.gz --out boot-sc1.img --partsize 33554432
+PYTHONPATH=../tools python3 - <<'PY'
+import mkimg,gzip,pathlib
+p=pathlib.Path
+_,old=mkimg.parse(p('../mainline-boot-v55.img').read_bytes())
+_,new=mkimg.parse(p('boot-sc1.img').read_bytes())
+assert old['ramdisk']==new['ramdisk']==p('../initramfs-v55.cpio.gz').read_bytes()
+assert old['dtbo']==new['dtbo']
+dtb=new['dtb'][64:]
+assert new['kernel'].endswith(dtb)
+for x in (b'samsung,s5k3p9sp', b'mediatek,mt8183-seninf', b'mediatek,mt8183-camsv', b'mediatek,mt6358-rtc', b'fpc,fpc1511'):
+    assert x in dtb, x
+image=gzip.decompress(new['kernel'][:-len(dtb)])
+assert p('out-oppo/include/config/kernel.release').read_text().strip().encode() in image
+assert b'samsung/s5k3p9sp.bin' in image
+print('Verified kernel, DTB, ramdisk and recovery overlay')
+PY
+sha256sum boot-sc1.img modules-sc1.tar.gz >SHA256SUMS
+sha256sum -c SHA256SUMS

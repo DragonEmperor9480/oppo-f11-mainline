@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+f=/usr/lib/firmware/samsung/s5kgm1sp-12mp.bin
+echo "68967b47b309bf3290f46b9817f8cf7951e92d77c4a837b70a12f7819dd78d97  $f"|sha256sum -c -
+t=$(mktemp "$f.XXXXXX")
+install -m644 /home/ezio/sc1/s5kgm1sp-12mp.bin "$t"
+echo "a6b0e1abd7855174206f1b35709d2a1c8ad5bf7a16b793a84c830493109a4da5  $t"|sha256sum -c -
+mv "$t" "$f"
+sync -f "$f"

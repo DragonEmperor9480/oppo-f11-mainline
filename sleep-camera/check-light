@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+t=$(mktemp)
+trap 'rm -f "$t"' EXIT
+cp /home/ezio/sc1/test-sleep "$t"
+echo "5d09770a21f0e67f8f93e806f1770ead5cf5c498de73e7cf838eea0dd5fd34d6  $t" | sha256sum -c -
+bash "$t" report
+[[ -z $(cat /sys/class/rtc/rtc0/wakealarm) ]]
+grep mt6397-rtc /proc/interrupts
+timeout 14 rtcwake -u -d rtc0 -m on -s 5
+grep mt6397-rtc /proc/interrupts
+udc=/sys/class/udc/11201000.usb/soft_connect
+trap 'echo connect >"$udc"; rm -f "$t"' EXIT
+echo disconnect >"$udc"
+sleep 3
+bash "$t" devices
+sleep 8
+bash "$t" s2idle

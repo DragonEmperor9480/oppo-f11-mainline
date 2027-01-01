@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -v) == "#51 "* ]]
+[[ ! -e /sys/bus/i2c/devices/4-001a/driver && ! -e /sys/bus/i2c/devices/2-0017/driver ]]
+exec 9</run/user/1000/f11-front.lock
+flock -n 9
+front=$(grep -l '^front-dvdd$' /sys/class/regulator/*/name)
+[[ $(cat "${front%/name}/state") == disabled ]]
+d=$(mktemp -d)
+cp /home/ezio/sc1/rear_id.ko "$d/"
+cd "$d"
+echo "201906828c3f5f1a31f4ca6c702d00463ca843eb555be83ddb20b0d5c7321142  rear_id.ko"|sha256sum -c -
+insmod ./rear_id.ko
+rmmod rear_id
+dmesg |grep rear-id-check |tail -12
