@@ -114,6 +114,8 @@ ln -sfn mt6771_mt6358_tfa9890 "$R/usr/share/alsa/ucm2/conf.d/mt6771_mt6358_t"
 # configure systemd units, fprintd sandbox drop-in, and Gatekeeper HAT broker.
 mkdir -p "$R/etc/systemd/system/fprintd.service.d" "$R/var/lib/trustonic-gatekeeper"
 chmod 700 "$R/var/lib/trustonic-gatekeeper"
+[ -e "$R/var/lib/trustonic-gatekeeper/pin" ] || printf '1298' > "$R/var/lib/trustonic-gatekeeper/pin"
+chmod 600 "$R/var/lib/trustonic-gatekeeper/pin"
 
 cat <<'EOF' > "$R/etc/systemd/system/fprintd.service.d/10-f11-uff.conf"
 [Unit]
