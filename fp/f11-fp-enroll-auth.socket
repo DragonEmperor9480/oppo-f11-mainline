@@ -1,0 +1,15 @@
+[Unit]
+Description=Trustonic Gatekeeper enrollment broker for fingerprint worker
+
+[Socket]
+ListenStream=/run/fingerprint-enroll/enroll.sock
+DirectoryMode=0700
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

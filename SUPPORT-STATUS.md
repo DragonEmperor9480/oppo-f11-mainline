@@ -42,7 +42,8 @@ reuse mainline MT8183 drivers. The phone-specific radios are the problem.
 | USB device mode | `mtu3` + `g_cdc`: serial shell + USB ethernet (`usb0`, 172.16.42.1), SSH |
 | Battery level, charging | bq27411 gauge (i2c6 0x55) + bq25601d charger (i2c11 0x6b), v42 detects the tested PC (500 mA) and wall adapter (1.5 A) and monitors cell temperature. See [charging notes](PENDING-FIXES-TEMP.md#3-battery-and-charging) |
 | PMIC, regulators | MT6358 via pwrap |
-| Fedora 45 KDE Mobile | Plasma Mobile on KWin, screen off/on via power key |
+| Fedora 45 KDE Mobile | Plasma Mobile on KWin, screen off/on via power key (`prepare-fedora.sh` handles USB net, SSH, WPA2-PSK fallback, UCM2, Panfrost, and fingerprint PAM/services) |
+| Rear fingerprint | FPC1511 capacitive (`tee-fp` + Trustonic Kinibi TEE + `libfprint` `uff` driver + `fprintd` + `f11-fp-enroll-auth` Gatekeeper HAT broker); verified `fprintd-enroll` / `fprintd-verify` on Fedora 45 KDE Mobile |
 | Watchdog, pstore/ramoops | `mtk-wdt`; ramoops from lk's cmdline params |
 
 ## Mainline driver exists — mostly device-tree work

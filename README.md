@@ -13,6 +13,6 @@ Companion repository containing initramfs sources, boot packing scripts, ALSA UC
 - `ucm2/` — ALSA UCM2 configuration (`mt6771_mt6358_tfa9890`).
 - `udev/` — Charger voltage/torch udev rules and Fedora NetworkManager override (`86-f11-usb-managed.rules`, `10-f11-usb-managed.conf`, `f11-usb.nmconnection`) for `g_cdc` `usb0` (`172.16.42.1/24`).
 - `modem/` — `mtk-ccci-fsd` NVRAM proxy, systemd/udev units, `mtk_ccci_6771` out-of-tree source (also integrated in-tree in the kernel repo), and `dmail` patch.
-- `fp/` — FPC1511 / Trustonic fingerprint worker prototype.
+- `fp/` — FPC1511 / Trustonic fingerprint stack (`fpc1511-worker.c`, systemd units, `f11-fp-enroll-auth` Gatekeeper HAT broker, `fprintd` override, and `libfprint-uff/` `fpc,fpc1511` patches).
 - `rear-camera/`, `sleep-camera/`, `camera/` — Front/rear camera register extractors, sensor `.bin` tables, V4L2 test tools, and capture scripts.
 - `SUPPORT-STATUS.md` & `*.md` — Hardware status and subsystem research notes.

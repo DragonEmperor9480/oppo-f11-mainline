@@ -1,0 +1,16 @@
+[Unit]
+Description=One Trustonic Gatekeeper enrollment authorization
+Requires=trustonic-daemon.service
+After=trustonic-daemon.service
+
+[Service]
+Type=exec
+User=root
+ExecStart=/usr/local/libexec/f11-fp-enroll-auth
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=15
+RuntimeMaxSec=15
+DevicePolicy=closed
+DeviceAllow=/dev/mobicore-user rw
