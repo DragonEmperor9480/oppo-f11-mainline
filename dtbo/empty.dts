@@ -1,0 +1,6 @@
+/dts-v1/;
+/plugin/;
+
+/* Empty overlay: lk applies one, this one changes nothing. */
+/ {
+};
